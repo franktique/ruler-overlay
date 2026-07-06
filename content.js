@@ -127,13 +127,105 @@ const SHADOW_CSS = `
 
 .drag-preview.hidden { display: none; }
 
-#guide-color-input {
-  position: fixed;
-  opacity: 0;
-  width: 1px; height: 1px;
-  pointer-events: auto;
-  z-index: 10;
+.guide.selected::after {
+  background: #4a90d9 !important;
+  box-shadow: 0 0 3px rgba(74,144,217,0.6);
 }
+
+.guide.selected::before {
+  content: '';
+  position: absolute;
+  width: 10px; height: 10px;
+  background: #fff;
+  border: 2px solid #4a90d9;
+  border-radius: 50%;
+  box-shadow: 0 1px 4px rgba(0,0,0,0.25);
+  pointer-events: none;
+}
+.guide.selected.horizontal::before {
+  left: 50%; top: -1px;
+  transform: translateX(-50%);
+}
+.guide.selected.vertical::before {
+  top: 50%; left: -1px;
+  transform: translateY(-50%);
+}
+
+#guide-editor-popover {
+  position: fixed;
+  z-index: 9999;
+  display: none;
+  min-width: 160px;
+  padding: 10px 12px;
+  background: #fff;
+  border: 1px solid #ccc;
+  border-radius: 6px;
+  box-shadow: 0 4px 16px rgba(0,0,0,0.18);
+  font: 12px/1.5 system-ui, sans-serif;
+  color: #333;
+  pointer-events: auto;
+  user-select: none;
+}
+
+#guide-editor-popover.visible { display: block; }
+
+.popover-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.popover-row-label {
+  width: 42px;
+  font-size: 11px;
+  color: #888;
+}
+
+#popover-color-swatch {
+  width: 28px;
+  height: 22px;
+  padding: 1px;
+  border: 1px solid #ccc;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+#popover-color-hex {
+  font: 11px/1 monospace;
+  color: #555;
+}
+
+#popover-width-btns { display: flex; gap: 4px; }
+
+.pw-btn {
+  padding: 3px 8px;
+  border: 1px solid #ccc;
+  border-radius: 3px;
+  background: #f5f5f5;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.pw-btn.active {
+  background: #4a90d9;
+  color: #fff;
+  border-color: #3a80c9;
+}
+
+#popover-delete-btn {
+  width: 100%;
+  margin-top: 4px;
+  padding: 5px;
+  border: none;
+  border-radius: 4px;
+  background: #e74c3c;
+  color: #fff;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+#popover-delete-btn:hover { background: #c0392b; }
 `;
 
 // ─── Section 2: UnitConverter ─────────────────────────────────────────────────
@@ -283,13 +375,14 @@ class GuideManager {
     this.onCreate   = null; // (guide) => void — set by owner
   }
 
-  create(type, docPos, color, id) {
+  create(type, docPos, color, id, lineWidth = null) {
     const guideId = id || ('g_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8));
 
     const el = document.createElement('div');
     el.className = 'guide ' + type;
     el.dataset.id = guideId;
     el.style.setProperty('--guide-color', color);
+    if (lineWidth !== null) el.style.setProperty('--guide-line-width', lineWidth + 'px');
 
     const label = document.createElement('span');
     label.className = 'guide-label';
@@ -297,7 +390,7 @@ class GuideManager {
 
     this._layer.appendChild(el);
 
-    const guide = { id: guideId, type, docPos, color, el, label };
+    const guide = { id: guideId, type, docPos, color, lineWidth: lineWidth ?? null, el, label };
     this._guides.push(guide);
 
     if (this.onCreate) this.onCreate(guide);
@@ -321,6 +414,17 @@ class GuideManager {
     if (!guide) return;
     guide.color = color;
     guide.el.style.setProperty('--guide-color', color);
+  }
+
+  updateLineWidth(id, lineWidth) {
+    const guide = this._guides.find(g => g.id === id);
+    if (!guide) return;
+    guide.lineWidth = lineWidth ?? null;
+    if (guide.lineWidth !== null) {
+      guide.el.style.setProperty('--guide-line-width', guide.lineWidth + 'px');
+    } else {
+      guide.el.style.removeProperty('--guide-line-width');
+    }
   }
 
   clearAll() {
@@ -359,13 +463,13 @@ class GuideManager {
   }
 
   toSerializable() {
-    return this._guides.map(({ id, type, docPos, color }) => ({ id, type, docPos, color }));
+    return this._guides.map(({ id, type, docPos, color, lineWidth }) => ({ id, type, docPos, color, lineWidth }));
   }
 
   loadFrom(arr, scrollX, scrollY) {
     this.clearAll();
     for (const d of arr) {
-      this.create(d.type, d.docPos, d.color, d.id);
+      this.create(d.type, d.docPos, d.color, d.id, d.lineWidth ?? null);
     }
     this.syncPositions(scrollX, scrollY);
   }
@@ -390,6 +494,8 @@ class DragController {
     this._preview     = null;
     this._captureDiv  = null;
     this._cursorStyle = null;
+    this._hasMoved    = false;
+    this.onGuideClick = null;
   }
 
   init() {
@@ -408,6 +514,7 @@ class DragController {
       e.stopPropagation();
       e.preventDefault();
       const cursor = guide.type === 'horizontal' ? 'ns-resize' : 'ew-resize';
+      this._hasMoved = false;
       this._state    = 'DRAGGING_EXISTING';
       this._activeId = guide.id;
       this._startCapture(cursor);
@@ -448,6 +555,7 @@ class DragController {
       this._preview.style.left = Math.max(RULER_THICKNESS, e.clientX) + 'px';
 
     } else if (this._state === 'DRAGGING_EXISTING') {
+      this._hasMoved = true;
       const guide = this._gm.find(this._activeId);
       if (!guide) return;
       const docPos = guide.type === 'horizontal'
@@ -489,13 +597,17 @@ class DragController {
 
     } else if (this._state === 'DRAGGING_EXISTING') {
       const guide = this._gm.find(this._activeId);
-      if (guide) {
-        const overHRuler = guide.type === 'horizontal' && e.clientY <= RULER_THICKNESS;
-        const overVRuler = guide.type === 'vertical'   && e.clientX <= RULER_THICKNESS;
-        if (overHRuler || overVRuler) {
-          this._gm.remove(this._activeId);
+      if (this._hasMoved) {
+        if (guide) {
+          const overHRuler = guide.type === 'horizontal' && e.clientY <= RULER_THICKNESS;
+          const overVRuler = guide.type === 'vertical'   && e.clientX <= RULER_THICKNESS;
+          if (overHRuler || overVRuler) {
+            this._gm.remove(this._activeId);
+          }
+          state.onGuidesChanged();
         }
-        state.onGuidesChanged();
+      } else {
+        if (guide) this.onGuideClick?.(this._activeId);
       }
       this._activeId = null;
     }
@@ -569,6 +681,10 @@ class RulerOverlay {
     this._converter     = new UnitConverter();
     this._settings      = { ...DEFAULT_SETTINGS };
     this._lastUrl       = getUrlKey();
+    this._selectedGuideId         = null;
+    this._activePopoverGuideId    = null;
+    this._selectionKeyHandler     = null;
+    this._selectionOutsideHandler = null;
   }
 
   async init() {
@@ -595,6 +711,7 @@ class RulerOverlay {
       if (changes[STORAGE_GUIDES_KEY] && !this._dragCtrl.isDragging) {
         const all  = changes[STORAGE_GUIDES_KEY].newValue || {};
         const mine = all[getUrlKey()] || [];
+        this._deselectGuide();
         this._guideManager.loadFrom(mine, window.scrollX, window.scrollY);
         this._guideManager.updateAllLabels(this._settings.unit);
       }
@@ -653,18 +770,112 @@ class RulerOverlay {
     preview.className = 'drag-preview hidden';
     this._shadow.appendChild(preview);
 
-    const colorInput = document.createElement('input');
-    colorInput.type = 'color';
-    colorInput.id = 'guide-color-input';
-    this._shadow.appendChild(colorInput);
+    // ── Guide editor popover ────────────────────────────────────────────────
+    const popover = document.createElement('div');
+    popover.id = 'guide-editor-popover';
 
-    colorInput.addEventListener('input', (e) => {
-      const id = e.target.dataset.targetGuide;
-      if (id) {
-        this._guideManager.updateColor(id, e.target.value);
-        this._saveGuides();
-      }
+    const colorRow = document.createElement('div');
+    colorRow.className = 'popover-row';
+    const colorLabel = document.createElement('span');
+    colorLabel.className = 'popover-row-label';
+    colorLabel.textContent = 'Color';
+    const colorSwatch = document.createElement('input');
+    colorSwatch.type = 'color';
+    colorSwatch.id = 'popover-color-swatch';
+    const colorHex = document.createElement('span');
+    colorHex.id = 'popover-color-hex';
+    colorRow.append(colorLabel, colorSwatch, colorHex);
+
+    const widthRow = document.createElement('div');
+    widthRow.className = 'popover-row';
+    const widthLabel = document.createElement('span');
+    widthLabel.className = 'popover-row-label';
+    widthLabel.textContent = 'Grosor';
+    const widthBtns = document.createElement('div');
+    widthBtns.id = 'popover-width-btns';
+    [1, 2, 3].forEach(w => {
+      const btn = document.createElement('button');
+      btn.className = 'pw-btn';
+      btn.dataset.width = w;
+      btn.textContent = w + 'px';
+      widthBtns.appendChild(btn);
     });
+    widthRow.append(widthLabel, widthBtns);
+
+    const deleteBtn = document.createElement('button');
+    deleteBtn.id = 'popover-delete-btn';
+    deleteBtn.textContent = 'Eliminar';
+
+    popover.append(colorRow, widthRow, deleteBtn);
+    this._shadow.appendChild(popover);
+
+    colorSwatch.addEventListener('input', (e) => {
+      const id = this._activePopoverGuideId;
+      if (!id) return;
+      const color = e.target.value;
+      colorHex.textContent = color;
+      this._guideManager.updateColor(id, color);
+      this._saveGuides();
+    });
+
+    widthBtns.addEventListener('click', (e) => {
+      const btn = e.target.closest('.pw-btn');
+      if (!btn) return;
+      const id = this._activePopoverGuideId;
+      if (!id) return;
+      const lineWidth = Number(btn.dataset.width);
+      widthBtns.querySelectorAll('.pw-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      this._guideManager.updateLineWidth(id, lineWidth);
+      this._saveGuides();
+    });
+
+    deleteBtn.addEventListener('click', () => {
+      const id = this._activePopoverGuideId;
+      if (!id) return;
+      this._guideManager.remove(id);
+      this._saveGuides();
+      this._deselectGuide();
+    });
+
+    // ── Keyboard and outside-click handlers for selection ───────────────────
+    this._selectionKeyHandler = (e) => {
+      if (!this._selectedGuideId) return;
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault();
+        this._guideManager.remove(this._selectedGuideId);
+        this._saveGuides();
+        this._deselectGuide();
+      } else if (e.key === 'e' || e.key === 'E') {
+        e.preventDefault();
+        const guide = this._guideManager.find(this._selectedGuideId);
+        if (guide) {
+          const rect = guide.el.getBoundingClientRect();
+          const x = guide.type === 'horizontal' ? window.innerWidth / 2 : rect.left + 4;
+          const y = guide.type === 'horizontal' ? rect.top + 4 : window.innerHeight / 2;
+          this._showGuidePopover(guide, x, y);
+        }
+      } else if (e.key === 'Escape') {
+        this._deselectGuide();
+      }
+    };
+
+    this._selectionOutsideHandler = (e) => {
+      if (!this._selectedGuideId) return;
+      const pop = this._shadow.getElementById('guide-editor-popover');
+      if (pop && pop.classList.contains('visible')) {
+        const r = pop.getBoundingClientRect();
+        if (e.clientX >= r.left && e.clientX <= r.right &&
+            e.clientY >= r.top  && e.clientY <= r.bottom) return;
+      }
+      const guide = this._guideManager.find(this._selectedGuideId);
+      if (guide) {
+        const r = guide.el.getBoundingClientRect();
+        if (e.clientX >= r.left && e.clientX <= r.right &&
+            e.clientY >= r.top  && e.clientY <= r.bottom) return;
+      }
+      this._deselectGuide();
+    };
 
     this._hRuler = new Ruler(hCanvas, 'horizontal');
     this._vRuler = new Ruler(vCanvas, 'vertical');
@@ -672,15 +883,6 @@ class RulerOverlay {
     this._guideManager = new GuideManager(guidesLayer);
     this._guideManager.onCreate = (guide) => {
       this._dragCtrl.bindGuide(guide);
-      guide.el.addEventListener('dblclick', (e) => {
-        e.stopPropagation();
-        const ci = this._shadow.getElementById('guide-color-input');
-        ci.value = guide.color;
-        ci.style.left = e.clientX + 'px';
-        ci.style.top  = e.clientY + 'px';
-        ci.dataset.targetGuide = guide.id;
-        ci.click();
-      });
     };
 
     const getScrollPos   = () => ({ scrollX: window.scrollX, scrollY: window.scrollY });
@@ -695,6 +897,7 @@ class RulerOverlay {
       this._guideManager, getScrollPos, getState
     );
     this._dragCtrl.init();
+    this._dragCtrl.onGuideClick = (id) => this._selectGuide(id);
 
     this._scrollHandler = new ScrollHandler((sx, sy, vw, vh) => {
       this._hRuler.resize(vw, vh);
@@ -748,6 +951,68 @@ class RulerOverlay {
     if (s.lineWidth !== undefined) {
       this._host.style.setProperty('--guide-line-width', s.lineWidth + 'px');
     }
+  }
+
+  _selectGuide(id) {
+    if (this._selectedGuideId) {
+      const prev = this._guideManager.find(this._selectedGuideId);
+      if (prev) prev.el.classList.remove('selected');
+      document.removeEventListener('keydown', this._selectionKeyHandler, true);
+      document.removeEventListener('mousedown', this._selectionOutsideHandler, true);
+    }
+    const guide = this._guideManager.find(id);
+    if (!guide) return;
+    guide.el.classList.add('selected');
+    this._selectedGuideId = id;
+    document.addEventListener('keydown', this._selectionKeyHandler, true);
+    setTimeout(() => {
+      document.addEventListener('mousedown', this._selectionOutsideHandler, true);
+    }, 0);
+  }
+
+  _deselectGuide() {
+    if (this._selectedGuideId) {
+      const guide = this._guideManager.find(this._selectedGuideId);
+      if (guide) guide.el.classList.remove('selected');
+      document.removeEventListener('keydown', this._selectionKeyHandler, true);
+      document.removeEventListener('mousedown', this._selectionOutsideHandler, true);
+      this._selectedGuideId = null;
+    }
+    this._hideGuidePopover();
+  }
+
+  _showGuidePopover(guide, clientX, clientY) {
+    const popover = this._shadow.getElementById('guide-editor-popover');
+    this._activePopoverGuideId = guide.id;
+
+    const swatch = this._shadow.getElementById('popover-color-swatch');
+    const hex    = this._shadow.getElementById('popover-color-hex');
+    swatch.value    = guide.color;
+    hex.textContent = guide.color;
+
+    const effectiveWidth = guide.lineWidth ?? this._settings.lineWidth;
+    this._shadow.querySelectorAll('.pw-btn').forEach(btn => {
+      btn.classList.toggle('active', Number(btn.dataset.width) === effectiveWidth);
+    });
+
+    popover.classList.add('visible');
+
+    const pw = popover.offsetWidth;
+    const ph = popover.offsetHeight;
+    let left = clientX + 8;
+    let top  = clientY + 8;
+    if (left + pw > window.innerWidth  - 8) left = clientX - pw - 8;
+    if (top  + ph > window.innerHeight - 8) top  = clientY - ph - 8;
+    left = Math.max(8, left);
+    top  = Math.max(RULER_THICKNESS + 8, top);
+    popover.style.left = left + 'px';
+    popover.style.top  = top  + 'px';
+  }
+
+  _hideGuidePopover() {
+    const popover = this._shadow.getElementById('guide-editor-popover');
+    if (popover) popover.classList.remove('visible');
+    this._activePopoverGuideId = null;
   }
 
   _onMessage(msg, sendResponse) {
