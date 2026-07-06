@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="popup.css">
+  <title>Ruler Overlay</title>
+</head>
+<body>
+  <div class="popup">
+    <header>
+      <img src="icons/icon48.png" width="16" height="16" alt="">
+      <span class="title">Ruler Overlay</span>
+    </header>
+
+    <div class="controls">
+      <div class="row">
+        <label for="toggle-enabled">Show rulers</label>
+        <label class="switch">
+          <input type="checkbox" id="toggle-enabled">
+          <span class="slider"></span>
+        </label>
+      </div>
+
+      <div class="row">
+        <label>Units</label>
+        <div class="seg" id="unit-selector">
+          <button data-unit="px"  class="active">px</button>
+          <button data-unit="rem">rem</button>
+          <button data-unit="em">em</button>
+          <button data-unit="%">%</button>
+        </div>
+      </div>
+
+      <div class="row">
+        <label for="default-color">Guide color</label>
+        <div class="color-wrap">
+          <input type="color" id="default-color" value="#e74c3c">
+          <span class="color-hex">#e74c3c</span>
+        </div>
+      </div>
+
+      <div class="row footer-row">
+        <span id="guide-count" class="muted">— guides on this page</span>
+        <button id="btn-clear-all" class="danger">Clear All</button>
+      </div>
+    </div>
+
+    <div id="unavailable-msg" class="hidden">
+      Rulers are not available on this page.
+    </div>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>
