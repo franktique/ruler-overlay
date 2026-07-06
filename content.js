@@ -5,7 +5,7 @@
 const RULER_THICKNESS = 20;
 const STORAGE_SETTINGS_KEY = 'ruler_settings';
 const STORAGE_GUIDES_KEY = 'ruler_guides';
-const DEFAULT_SETTINGS = { enabled: false, unit: 'px', defaultColor: '#e74c3c' };
+const DEFAULT_SETTINGS = { enabled: false, unit: 'px', defaultColor: '#e74c3c', lineWidth: 1 };
 
 function getUrlKey() {
   return window.location.origin + window.location.pathname;
@@ -74,8 +74,8 @@ const SHADOW_CSS = `
 
 .guide.horizontal::after {
   left: 0; right: 0;
-  height: 1px;
-  top: 4px;
+  height: var(--guide-line-width, 1px);
+  top: calc(4px - var(--guide-line-width, 1px) / 2);
 }
 
 .guide.vertical {
@@ -88,8 +88,8 @@ const SHADOW_CSS = `
 
 .guide.vertical::after {
   top: 0; bottom: 0;
-  width: 1px;
-  left: 4px;
+  width: var(--guide-line-width, 1px);
+  left: calc(4px - var(--guide-line-width, 1px) / 2);
 }
 
 .guide-label {
@@ -572,6 +572,11 @@ class RulerOverlay {
   }
 
   async init() {
+    chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+      this._onMessage(msg, sendResponse);
+      return true;
+    });
+
     const stored = await chrome.storage.local.get(STORAGE_SETTINGS_KEY);
     if (stored[STORAGE_SETTINGS_KEY]) {
       Object.assign(this._settings, stored[STORAGE_SETTINGS_KEY]);
@@ -581,11 +586,6 @@ class RulerOverlay {
     await this._loadGuidesForCurrentUrl();
 
     if (this._settings.enabled) this._show();
-
-    chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-      this._onMessage(msg, sendResponse);
-      return true;
-    });
 
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== 'local') return;
@@ -623,6 +623,7 @@ class RulerOverlay {
       'overflow:visible!important',
       'display:none',
     ].join(';');
+    this._host.style.setProperty('--guide-line-width', (this._settings.lineWidth || 1) + 'px');
     document.documentElement.appendChild(this._host);
 
     this._shadow = this._host.attachShadow({ mode: 'open' });
@@ -744,6 +745,9 @@ class RulerOverlay {
       this._vRuler.draw(window.scrollY, s.unit, this._converter);
       this._guideManager.updateAllLabels(s.unit);
     }
+    if (s.lineWidth !== undefined) {
+      this._host.style.setProperty('--guide-line-width', s.lineWidth + 'px');
+    }
   }
 
   _onMessage(msg, sendResponse) {
@@ -770,6 +774,13 @@ class RulerOverlay {
         sendResponse({ ok: true });
         break;
 
+      case 'setLineWidth':
+        this._settings.lineWidth = msg.value;
+        this._host.style.setProperty('--guide-line-width', msg.value + 'px');
+        this._saveSettings();
+        sendResponse({ ok: true });
+        break;
+
       case 'clearGuides':
         this._guideManager.clearAll();
         this._saveGuides();
@@ -781,7 +792,8 @@ class RulerOverlay {
           enabled:      this._settings.enabled,
           unit:         this._settings.unit,
           defaultColor: this._settings.defaultColor,
-          guideCount:   this._guideManager.count,
+          lineWidth:    this._settings.lineWidth,
+          guideCount:   this._guideManager ? this._guideManager.count : 0,
           urlKey:       getUrlKey(),
         });
         break;

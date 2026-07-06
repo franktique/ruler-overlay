@@ -3,7 +3,7 @@
   "name": "Ruler Overlay",
   "version": "1.0.0",
   "description": "Add pixel-perfect ruler guides to any web page",
-  "permissions": ["storage", "activeTab", "tabs"],
+  "permissions": ["storage", "activeTab", "tabs", "scripting"],
   "action": {
     "default_popup": "popup.html",
     "default_icon": {
